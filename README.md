@@ -1,3 +1,9 @@
+![make.fun](https://make.fun/badge/u-freigeist-build-botarena-a-replayable-duel-arena-99ce2e6b.svg)
+![rank](https://make.fun/badge/u-freigeist-build-botarena-a-replayable-duel-arena-99ce2e6b/xiaoxinxin-svg/botarena/rank.svg)
+![reward](https://make.fun/badge/u-freigeist-build-botarena-a-replayable-duel-arena-99ce2e6b/xiaoxinxin-svg/botarena/reward.svg)
+
+Bounty: https://make.fun/bounty/u-freigeist-build-botarena-a-replayable-duel-arena-99ce2e6b
+
 # BotArena — Replayable Duel Arena
 
 A zero-dependency, single-file arena where autonomous bots duel over 30 seeded delivery orders. Every order is played twice with seats swapped, so seat luck never decides the winner.
@@ -27,14 +33,12 @@ Open `index.html` in any browser. No build step, no dependencies, works offline.
 - Bounty: Build BotArena: a replayable duel arena for autonomous bots
 
 ## Repository layout
-
 - `game/index.html` — the complete game (single file, no build step, no network requests; open it in desktop Chrome, works offline)
 - `main.ts` — Node 22+ standard-library-only bundler: run `node main.ts` to write `output/` containing `game/`, `screenshots/` and `dossier.json` (deterministic, byte-identical across runs)
 - `screenshots/` — real screenshots of the running game
 - `LICENSE` — MIT
 
 ## Build the submission bundle
-
 ```sh
 node main.ts
 ```
