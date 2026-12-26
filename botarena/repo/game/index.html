@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>BotArena — Replayable Duel Arena</title>
+<style>
+*{box-sizing:border-box}body{font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:#0f1220;color:#e8eaf6;margin:0;padding:20px}
+h1{margin:0 0 4px;font-size:32px}.sub{color:#9aa3c7;margin-bottom:16px}
+.card{background:#1a1f38;border:1px solid #2c3460;border-radius:12px;padding:16px;margin:12px 0}
+button{background:#c2187a;color:#fff;border:0;border-radius:8px;padding:9px 16px;cursor:pointer;margin:4px;font-weight:600}
+button.alt{background:#2c3460}button:hover{filter:brightness(1.15)}
+select,input,textarea{background:#12162b;color:#e8eaf6;border:1px solid #2c3460;border-radius:8px;padding:8px;margin:4px}
+table{width:100%;border-collapse:collapse}td,th{padding:6px;border-bottom:1px solid #2c3460;text-align:left}
+.win{color:#5eead4;font-weight:700}.bar{height:10px;background:#2c3460;border-radius:5px;overflow:hidden}
+.bar i{display:block;height:100%;background:#c2187a;transition:width .3s}
+label{margin-right:8px}.score{font-size:18px;margin-top:10px}
+</style></head><body>
+<h1>🤖 BotArena</h1>
+<div class="sub">Sealed-bid delivery duels · 30 orders · played twice, seats swapped · deterministic by seed</div>
+<div class="card"><b>Rules:</b> Capacity 24 · order size 1–5 · ceiling 8–28 · cost 3/unit · valid bid: cost &lt; bid ≤ ceiling · lowest bid wins · ties go to Seat A · winner earns bid − cost. Every order is played twice with seats swapped, so seat luck never decides.</div>
+<div class="card">
+<label>Bot A <select id="botA"></select></label>
+<label>Bot B <select id="botB"></select></label>
+<label>Seed <input id="seed" size="10"></label>
+<button onclick="runMatch()">▶ Run match</button>
+<button class="alt" onclick="randomSeed()">🎲 Random seed</button>
+<button class="alt" onclick="copyLink()">🔗 Copy seed link</button>
+<button class="alt" onclick="downloadReplay()">⬇ Replay JSON</button>
+<div id="score" class="score"></div></div>
+<div class="card"><h3>Step-by-step replay</h3>
+<button class="alt" onclick="step(-1)">◀ Prev</button><span id="pos"></span>
+<button class="alt" onclick="step(1)">Next ▶</button>
+<button class="alt" onclick="play()">⏵ Auto-play</button>
+<button class="alt" onclick="stopPlay()">⏸ Pause</button>
+<div id="round"></div></div>
+<div class="card"><h3>Ladder (all pairings, same seed)</h3><div id="ladder"></div></div>
+<div class="card"><h3>Custom bot (JSON import / export)</h3>
+<p>Strategy = margin over cost, as a fraction of (ceiling − cost), plus a size bias. Example: {"name":"Mine","margin":0.35,"sizeBias":0.05}</p>
+<textarea id="botJson" rows="3" cols="64">{"name":"Mine","margin":0.35,"sizeBias":0.05}</textarea><br>
+<button class="alt" onclick="importBot()">Import bot</button>
+<button class="alt" onclick="exportBot()">Export selected Bot A</button>
+<span id="botMsg"></span></div>
+<script>
+"use strict";
+var COST=3,CAP=24,ORDERS=30;
+var bots=[
+ {name:"Undercutter",margin:0.08,sizeBias:0},
+ {name:"Balanced",margin:0.30,sizeBias:0.03},
+ {name:"MarginMax",margin:0.55,sizeBias:0.06},
+ {name:"Adaptive",margin:0.22,sizeBias:-0.04}];
+var replay=[],idx=0,timer=null,lastMatch=null;
+function rng(seed){var s=(seed>>>0)||1;return function(){s=(s*1664525+1013904223)>>>0;return s/4294967296;};}
+function genOrders(seed){var r=rng(seed),o=[],i;for(i=0;i<ORDERS;i++){o.push({id:i+1,size:1+Math.floor(r()*5),ceiling:8+Math.floor(r()*21)});}return o;}
+function bid(bot,order,used){
+ var cost=COST*order.size;
+ if(used+order.size>CAP)return null;
+ if(order.ceiling<=cost)return null;
+ var m=Math.max(0.02,bot.margin+bot.sizeBias*(order.size-3));
+ var b=Math.round(cost+(order.ceiling-cost)*m);
+ b=Math.min(order.ceiling,Math.max(cost+1,b));
+ return (b>cost&&b<=order.ceiling)?b:null;
+}
+function playHalf(orders,seatA,seatB){
+ var used={},earn={},log=[],i,o,ba,bb,winner,profit;
+ used[seatA.name]=0;used[seatB.name]=0;earn[seatA.name]=0;earn[seatB.name]=0;
+ for(i=0;i<orders.length;i++){o=orders[i];
+  ba=bid(seatA,o,used[seatA.name]);bb=bid(seatB,o,used[seatB.name]);
+  winner=null;profit=0;
+  if(ba!==null&&(bb===null||ba<=bb)){winner=seatA.name;profit=ba-COST*o.size;}
+  else if(bb!==null){winner=seatB.name;profit=bb-COST*o.size;}
+  if(winner){used[winner]+=o.size;earn[winner]+=profit;}
+  log.push({order:o,seatA:seatA.name,seatB:seatB.name,bidA:ba,bidB:bb,winner:winner,profit:profit,usedA:used[seatA.name],usedB:used[seatB.name],earnA:earn[seatA.name],earnB:earn[seatB.name]});
+ }
+ return{log:log,earn:earn,used:used};
+}
+function match(a,b,seed){
+ var o=genOrders(seed),h1=playHalf(o,a,b),h2=playHalf(o,b,a),total={};
+ total[a.name]=h1.earn[a.name]+h2.earn[a.name];
+ total[b.name]=h1.earn[b.name]+h2.earn[b.name];
+ return{seed:seed,botA:a.name,botB:b.name,orders:o,log:h1.log.concat(h2.log),total:total};
+}
+function el(id){return document.getElementById(id);}
+function fillBots(){
+ var html=bots.map(function(b,i){return '<option value="'+i+'">'+b.name+'</option>';}).join("");
+ el("botA").innerHTML=html;el("botB").innerHTML=html;el("botB").value=Math.min(1,bots.length-1);
+}
+function runMatch(){
+ var a=bots[+el("botA").value],b=bots[+el("botB").value];
+ var seed=parseInt(el("seed").value,10);if(isNaN(seed))seed=1;
+ var m=match(a,b,seed);lastMatch=m;replay=m.log;idx=0;
+ var w=m.total[a.name]===m.total[b.name]?"Draw":(m.total[a.name]>m.total[b.name]?a.name:b.name);
+ el("score").innerHTML="<b>"+a.name+": "+m.total[a.name]+"</b> vs <b>"+b.name+": "+m.total[b.name]+"</b> — 🏆 <span class='win'>"+w+"</span> (seed "+seed+", 60 rounds)";
+ try{history.replaceState(null,"","#seed="+seed);}catch(e){}
+ showRound();ladder(seed);
+}
+function fmt(v){return v===null?"pass":v;}
+function showRound(){
+ if(!replay.length)return;var r=replay[idx];
+ el("pos").textContent=" Round "+(idx+1)+"/"+replay.length+(idx<30?" (leg 1)":" (leg 2, seats swapped)")+" ";
+ el("round").innerHTML="<table><tr><th>Order</th><th>Size</th><th>Ceiling</th><th>Cost</th><th>"+r.seatA+" (Seat A)</th><th>"+r.seatB+" (Seat B)</th><th>Winner</th><th>Profit</th></tr>"+
+ "<tr><td>#"+r.order.id+"</td><td>"+r.order.size+"</td><td>"+r.order.ceiling+"</td><td>"+(COST*r.order.size)+"</td><td>"+fmt(r.bidA)+"</td><td>"+fmt(r.bidB)+"</td><td class='win'>"+(r.winner||"—")+"</td><td>"+r.profit+"</td></tr></table>"+
+ "<p>Capacity used — "+r.seatA+": "+r.usedA+"/"+CAP+" · earnings this leg: "+r.earnA+"</p><div class='bar'><i style='width:"+(r.usedA/CAP*100)+"%'></i></div>"+
+ "<p>Capacity used — "+r.seatB+": "+r.usedB+"/"+CAP+" · earnings this leg: "+r.earnB+"</p><div class='bar'><i style='width:"+(r.usedB/CAP*100)+"%'></i></div>";
+}
+function step(d){idx=Math.min(replay.length-1,Math.max(0,idx+d));showRound();}
+function play(){stopPlay();timer=setInterval(function(){if(idx>=replay.length-1){stopPlay();return;}step(1);},650);}
+function stopPlay(){if(timer)clearInterval(timer);timer=null;}
+function ladder(seed){
+ var pts={},wins={},i,j,m;
+ bots.forEach(function(b){pts[b.name]=0;wins[b.name]=0;});
+ for(i=0;i<bots.length;i++)for(j=i+1;j<bots.length;j++){
+  m=match(bots[i],bots[j],seed);
+  pts[bots[i].name]+=m.total[bots[i].name];pts[bots[j].name]+=m.total[bots[j].name];
+  if(m.total[bots[i].name]>m.total[bots[j].name])wins[bots[i].name]++;
+  else if(m.total[bots[j].name]>m.total[bots[i].name])wins[bots[j].name]++;
+ }
+ var rows=Object.keys(pts).map(function(k){return{name:k,points:pts[k],wins:wins[k]};})
+  .sort(function(x,y){return y.points-x.points;});
+ el("ladder").innerHTML="<table><tr><th>#</th><th>Bot</th><th>Match wins</th><th>Total earnings</th></tr>"+
+  rows.map(function(e,i){return "<tr><td>"+(i+1)+"</td><td>"+e.name+"</td><td>"+e.wins+"</td><td>"+e.points+"</td></tr>";}).join("")+"</table>";
+}
+function randomSeed(){el("seed").value=Math.floor(Math.random()*999999);runMatch();}
+function copyLink(){
+ var url=location.href.split("#")[0]+"#seed="+el("seed").value;
+ if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(url);}
+ el("botMsg").textContent=" Seed link: "+url;
+}
+function downloadReplay(){
+ var data=JSON.stringify(lastMatch||{seed:el("seed").value,replay:replay},null,2);
+ var blob=new Blob([data],{type:"application/json"});
+ var a=document.createElement("a");a.href=URL.createObjectURL(blob);
+ a.download="botarena-replay.json";a.click();
+ setTimeout(function(){URL.revokeObjectURL(a.href);},500);
+}
+function importBot(){
+ try{
+  var b=JSON.parse(el("botJson").value);
+  if(!b.name||typeof b.margin!=="number")throw new Error("bad bot");
+  b.sizeBias=typeof b.sizeBias==="number"?b.sizeBias:0;
+  bots.push(b);fillBots();el("botA").value=bots.length-1;runMatch();
+  el("botMsg").textContent=" Imported "+b.name;
+ }catch(e){el("botMsg").textContent=" Invalid bot JSON";}
+}
+function exportBot(){el("botJson").value=JSON.stringify(bots[+el("botA").value],null,2);}
+fillBots();
+var seedFromHash=(location.hash.match(/seed=(\d+)/)||[])[1];
+el("seed").value=seedFromHash||20261226;
+runMatch();
+</script></body></html>
